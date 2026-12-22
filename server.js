@@ -11,31 +11,57 @@ app.use(cors({
     "http://127.0.0.1:5500"
   ]
 }));
-app.use(express.json());
+app.use(express.json({ limit: "1mb" }));
+
+function loadServiceAccount() {
+  const raw = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+  if (!raw) return null;
+  try {
+    const cleaned = raw.trim().replace(/^['"]|['"]$/g, "");
+    const parsed = JSON.parse(cleaned);
+    if (typeof parsed.private_key === "string") {
+      parsed.private_key = parsed.private_key.replace(/\\n/g, "\n");
+    }
+    return parsed;
+  } catch (err) {
+    console.error("FIREBASE_SERVICE_ACCOUNT_JSON parse error:", err.message);
+    return null;
+  }
+}
 
 if (!admin.apps.length) {
-  const svc = process.env.FIREBASE_SERVICE_ACCOUNT_JSON
-    ? JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON)
-    : null;
+  const svc = loadServiceAccount();
+  const dbUrl =
+    process.env.FIREBASE_DATABASE_URL ||
+    "https://tradex-e7d35-default-rtdb.asia-southeast1.firebasedatabase.app";
+
   admin.initializeApp({
     credential: svc ? admin.credential.cert(svc) : admin.credential.applicationDefault(),
-    databaseURL: process.env.FIREBASE_DATABASE_URL || "https://tradex-e7d35-default-rtdb.asia-southeast1.firebasedatabase.app"
+    databaseURL: dbUrl
   });
+  console.log("Firebase Admin initialized:", svc ? `cert:${svc.project_id}` : "ADC_FALLBACK");
 }
 
 const db = admin.database();
 const ADMIN_EMAILS = (process.env.ADMIN_EMAILS || "shadowmonster284@gmail.com")
   .split(",")
-  .map((s) => s.trim().toLowerCase());
+  .map((s) => s.trim().toLowerCase())
+  .filter(Boolean);
+
+function extractBearerToken(req) {
+  const header = req.headers.authorization || "";
+  const match = header.match(/^Bearer\s+(.+)$/i);
+  return match ? match[1].trim() : null;
+}
 
 async function verifyAuth(req, res, next) {
   try {
-    const authHeader = req.headers.authorization || "";
-    const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : null;
+    const token = extractBearerToken(req);
     if (!token) return res.status(401).json({ error: "Missing bearer token" });
     req.user = await admin.auth().verifyIdToken(token);
     next();
   } catch (err) {
+    console.error("verifyIdToken failed:", err?.code || err?.message || err);
     res.status(401).json({ error: "Invalid token" });
   }
 }
@@ -48,8 +74,12 @@ function requireAdmin(req, res, next) {
   next();
 }
 
-app.get("/", (_req, res) => res.json({ ok: true, service: "tradex-api-v3", health: "/health", proofs: "rtdb-fallback" }));
-app.get("/health", (_req, res) => res.json({ ok: true, service: "tradex-api-v3", escrow: "server-backed" }));
+app.get("/", (_req, res) =>
+  res.json({ ok: true, service: "tradex-api-v3", health: "/health", proofs: "rtdb-fallback" })
+);
+app.get("/health", (_req, res) =>
+  res.json({ ok: true, service: "tradex-api-v3", escrow: "server-backed" })
+);
 
 // 1. Create unique BEP-20 deposit address per user (BIP-44 HD derivation)
 app.post("/api/wallet/create", verifyAuth, async (req, res) => {
@@ -61,13 +91,17 @@ app.post("/api/wallet/create", verifyAuth, async (req, res) => {
       return res.json({ ok: true, address: existing.val().deposit_address, existing: true });
     }
 
-    const mnemonic = process.env.MASTER_WALLET_MNEMONIC;
+    const mnemonic = (process.env.MASTER_WALLET_MNEMONIC || "").trim();
     if (!mnemonic) {
       return res.status(500).json({ error: "MASTER_WALLET_MNEMONIC not configured on server" });
     }
 
-    const counterSnap = await db.ref("config/wallet_index").transaction((cur) => (cur || 0) + 1);
-    const index = counterSnap.snapshot.val();
+    const counterSnap = await db.ref("config/wallet_index").transaction((cur) => (Number(cur) || 0) + 1);
+    const index = Number(counterSnap.snapshot.val());
+    if (!Number.isInteger(index) || index < 1) {
+      return res.status(500).json({ error: "Failed to allocate derivation index" });
+    }
+
     const hdNode = ethers.HDNodeWallet.fromPhrase(mnemonic, undefined, `m/44'/60'/0'/0/${index}`);
 
     await walletRef.update({
@@ -81,6 +115,7 @@ app.post("/api/wallet/create", verifyAuth, async (req, res) => {
 
     res.json({ ok: true, address: hdNode.address, network: "BEP-20" });
   } catch (err) {
+    console.error("/api/wallet/create error:", err);
     res.status(500).json({ error: err.message });
   }
 });
@@ -100,7 +135,9 @@ app.post("/api/crypto/verify-deposit", verifyAuth, async (req, res) => {
     }
 
     const rpcUrl = process.env.BSC_RPC_URL;
-    const usdtContract = (process.env.USDT_BEP20_CONTRACT || "0x55d398326f99059fF775485246999027B3197955").toLowerCase();
+    const usdtContract = (
+      process.env.USDT_BEP20_CONTRACT || "0x55d398326f99059fF775485246999027B3197955"
+    ).toLowerCase();
     if (!rpcUrl) return res.status(500).json({ error: "BSC_RPC_URL not configured" });
 
     const uid = req.user.uid;
@@ -110,10 +147,14 @@ app.post("/api/crypto/verify-deposit", verifyAuth, async (req, res) => {
 
     const provider = new ethers.JsonRpcProvider(rpcUrl);
     const receipt = await provider.getTransactionReceipt(txHash);
-    if (!receipt || receipt.status !== 1) return res.status(400).json({ error: "Transaction failed or pending" });
+    if (!receipt || receipt.status !== 1) {
+      return res.status(400).json({ error: "Transaction failed or pending" });
+    }
 
     const confirmations = (await provider.getBlockNumber()) - receipt.blockNumber + 1;
-    if (confirmations < 3) return res.status(400).json({ error: `Wait for 3 confirmations (${confirmations}/3)` });
+    if (confirmations < 3) {
+      return res.status(400).json({ error: `Wait for 3 confirmations (${confirmations}/3)` });
+    }
 
     const transferTopic = ethers.id("Transfer(address,address,uint256)");
     let creditedAmount = 0;
@@ -126,10 +167,20 @@ app.post("/api/crypto/verify-deposit", verifyAuth, async (req, res) => {
       }
     }
 
-    if (creditedAmount <= 0) return res.status(400).json({ error: "No USDT transfer to your deposit address found" });
+    if (creditedAmount <= 0) {
+      return res.status(400).json({ error: "No USDT transfer to your deposit address found" });
+    }
 
-    await txLockRef.set({ uid, amount: creditedAmount, confirmations, verifiedAt: Date.now() });
-    await db.ref(`users/${uid}/wallet/usdt_available`).transaction((bal) => Number(((bal || 0) + creditedAmount).toFixed(4)));
+    const lockTx = await txLockRef.transaction((cur) =>
+      cur ? cur : { uid, amount: creditedAmount, confirmations, verifiedAt: Date.now() }
+    );
+    if (!lockTx.committed) {
+      return res.status(409).json({ error: "Transaction already credited" });
+    }
+
+    await db
+      .ref(`users/${uid}/wallet/usdt_available`)
+      .transaction((bal) => Number(((Number(bal) || 0) + creditedAmount).toFixed(4)));
 
     res.json({ ok: true, creditedAmount, confirmations });
   } catch (err) {
@@ -151,37 +202,38 @@ app.post("/api/orders/create", verifyAuth, async (req, res) => {
 
     const min = Number(ad.min || 500);
     const max = Number(ad.max || 100000);
-    if (inr < min || inr > max) return res.status(400).json({ error: `Amount must be between ₹${min} and ₹${max}` });
+    if (inr < min || inr > max) {
+      return res.status(400).json({ error: `Amount must be between ₹${min} and ₹${max}` });
+    }
 
     const rate = Number(ad.price || 88.4);
     const cryptoAmount = Number((inr / rate).toFixed(4));
     const orderSide = side === "SELL" ? "SELL" : "BUY";
-    const buyerUid = orderSide === "BUY" ? req.user.uid : (ad.ownerUid || "merchant");
-    const sellerUid = orderSide === "SELL" ? req.user.uid : (ad.ownerUid || "merchant");
+    const buyerUid = orderSide === "BUY" ? req.user.uid : ad.ownerUid || "merchant";
+    const sellerUid = orderSide === "SELL" ? req.user.uid : ad.ownerUid || "merchant";
 
-    // Lock seller USDT into escrow if seller is a real user wallet
     const sellerWalletRef = db.ref(`users/${sellerUid}/wallet`);
     const sellerWalletSnap = await sellerWalletRef.get();
     const shouldLockEscrow = sellerUid !== "merchant" || sellerWalletSnap.exists();
 
     if (shouldLockEscrow) {
-      let sufficient = false;
-      await sellerWalletRef.transaction((w) => {
+      let insufficientBalance = false;
+      const txResult = await sellerWalletRef.transaction((w) => {
         if (!w) return w;
         const avail = Number(w.usdt_available || 0);
         const escrow = Number(w.usdt_escrow || 0);
         if (avail < cryptoAmount) {
-          sufficient = false;
-          return; // abort
+          insufficientBalance = true;
+          return;
         }
-        sufficient = true;
+        insufficientBalance = false;
         return {
           ...w,
           usdt_available: Number((avail - cryptoAmount).toFixed(4)),
           usdt_escrow: Number((escrow + cryptoAmount).toFixed(4))
         };
       });
-      if (!sufficient) {
+      if (!txResult.committed || insufficientBalance) {
         return res.status(400).json({ error: "Seller has insufficient available USDT for escrow" });
       }
     }
@@ -226,7 +278,9 @@ app.post("/api/orders/:orderId/mark-paid", verifyAuth, async (req, res) => {
     if (!snap.exists()) return res.status(404).json({ error: "Order not found" });
     const o = snap.val();
     if (o.buyerUid !== req.user.uid) return res.status(403).json({ error: "Only the buyer can mark paid" });
-    if (o.status !== "ESCROW_ACTIVE") return res.status(400).json({ error: `Cannot mark paid from status ${o.status}` });
+    if (o.status !== "ESCROW_ACTIVE") {
+      return res.status(400).json({ error: `Cannot mark paid from status ${o.status}` });
+    }
 
     const patch = { utr: String(utr), status: "PAID_AWAITING_RELEASE", paidAt: Date.now() };
     if (proofUrl) patch.proofUrl = String(proofUrl);
@@ -286,10 +340,14 @@ app.post("/api/orders/:orderId/release", verifyAuth, async (req, res) => {
 
     const amt = Number(o.cryptoAmount || 0);
     if (o.escrowLocked && o.sellerUid !== "merchant") {
-      await db.ref(`users/${o.sellerUid}/wallet/usdt_escrow`).transaction((cur) => Math.max(0, Number(((cur || 0) - amt).toFixed(4))));
+      await db
+        .ref(`users/${o.sellerUid}/wallet/usdt_escrow`)
+        .transaction((cur) => Math.max(0, Number(((Number(cur) || 0) - amt).toFixed(4))));
     }
     if (o.buyerUid !== "merchant") {
-      await db.ref(`users/${o.buyerUid}/wallet/usdt_available`).transaction((cur) => Number(((cur || 0) + amt).toFixed(4)));
+      await db
+        .ref(`users/${o.buyerUid}/wallet/usdt_available`)
+        .transaction((cur) => Number(((Number(cur) || 0) + amt).toFixed(4)));
     }
 
     await orderRef.update({ status: "COMPLETED", releasedBy: req.user.uid, resolvedAt: Date.now() });
@@ -320,8 +378,8 @@ app.post("/api/orders/:orderId/cancel", verifyAuth, async (req, res) => {
     if (o.escrowLocked && o.sellerUid !== "merchant") {
       await db.ref(`users/${o.sellerUid}/wallet`).transaction((w) => {
         if (!w) return w;
-        const escrow = Math.max(0, Number(((w.usdt_escrow || 0) - amt).toFixed(4)));
-        const avail = Number(((w.usdt_available || 0) + amt).toFixed(4));
+        const escrow = Math.max(0, Number(((Number(w.usdt_escrow) || 0) - amt).toFixed(4)));
+        const avail = Number(((Number(w.usdt_available) || 0) + amt).toFixed(4));
         return { ...w, usdt_escrow: escrow, usdt_available: avail };
       });
     }
@@ -344,26 +402,32 @@ app.post("/api/wallet/withdraw", verifyAuth, async (req, res) => {
 
     const uid = req.user.uid;
     const walletRef = db.ref(`users/${uid}/wallet`);
-    let ok = false;
-    await walletRef.transaction((w) => {
+    let insufficientBalance = false;
+    const txResult = await walletRef.transaction((w) => {
       if (!w) return w;
       const avail = Number(w.usdt_available || 0);
-      if (avail < amt) { ok = false; return; }
-      ok = true;
+      const escrow = Number(w.usdt_escrow || 0);
+      if (avail < amt) {
+        insufficientBalance = true;
+        return;
+      }
+      insufficientBalance = false;
       return {
         ...w,
         usdt_available: Number((avail - amt).toFixed(4)),
-        usdt_escrow: Number(((w.usdt_escrow || 0) + amt).toFixed(4))
+        usdt_escrow: Number((escrow + amt).toFixed(4))
       };
     });
 
-    if (!ok) return res.status(400).json({ error: "Insufficient available USDT" });
+    if (!txResult.committed || insufficientBalance) {
+      return res.status(400).json({ error: "Insufficient available USDT" });
+    }
 
     const reqRef = db.ref("withdraw_requests").push();
     await reqRef.set({
       uid,
       email: req.user.email || "",
-      toAddress,
+      toAddress: ethers.getAddress(toAddress),
       amount: amt,
       status: "PENDING",
       createdAt: Date.now()
@@ -390,15 +454,17 @@ app.post("/api/admin/withdraw/:reqId/:action", verifyAuth, requireAdmin, async (
 
     const amt = Number(wr.amount || 0);
     if (action === "approve") {
-      await db.ref(`users/${wr.uid}/wallet/usdt_escrow`).transaction((cur) => Math.max(0, Number(((cur || 0) - amt).toFixed(4))));
-      await wRef.update({ status: "APPROVED", txHash: txHash || "", resolvedAt: Date.now() });
+      await db
+        .ref(`users/${wr.uid}/wallet/usdt_escrow`)
+        .transaction((cur) => Math.max(0, Number(((Number(cur) || 0) - amt).toFixed(4))));
+      await wRef.update({ status: "APPROVED", txHash: String(txHash || ""), resolvedAt: Date.now() });
     } else {
       await db.ref(`users/${wr.uid}/wallet`).transaction((w) => {
         if (!w) return w;
         return {
           ...w,
-          usdt_escrow: Math.max(0, Number(((w.usdt_escrow || 0) - amt).toFixed(4))),
-          usdt_available: Number(((w.usdt_available || 0) + amt).toFixed(4))
+          usdt_escrow: Math.max(0, Number(((Number(w.usdt_escrow) || 0) - amt).toFixed(4))),
+          usdt_available: Number(((Number(w.usdt_available) || 0) + amt).toFixed(4))
         };
       });
       await wRef.update({ status: "REJECTED", resolvedAt: Date.now() });
