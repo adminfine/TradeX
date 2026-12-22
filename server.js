@@ -8,9 +8,23 @@ app.use(express.json());
 // In-memory starter store (replace with Firebase Admin SDK when ready)
 const orders = [];
 
+// Root route (fixes "Cannot GET /")
+app.get("/", (req, res) => {
+  res.status(200).json({
+    status: "ok",
+    service: "TradeX API",
+    health: "/health",
+    orders: "/api/orders"
+  });
+});
+
 // Lightweight health check for UptimeRobot (keeps free Render service awake 24/7)
 app.get("/health", (req, res) => {
-  res.status(200).json({ status: "ok", service: "TradeX API", time: new Date().toISOString() });
+  res.status(200).json({
+    status: "ok",
+    service: "TradeX API",
+    time: new Date().toISOString()
+  });
 });
 
 // Create a new P2P escrow order
@@ -53,4 +67,6 @@ app.get("/api/orders", (req, res) => {
 });
 
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => console.log(`TradeX API running on port ${PORT}`));
+app.listen(PORT, "0.0.0.0", () => {
+  console.log(`TradeX API running on port ${PORT}`);
+});
