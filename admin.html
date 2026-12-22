@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>TradeX — Admin & Dispute Desk (v2)</title>
+  <title>TradeX — Admin & Dispute Desk (v3)</title>
   <style>
-    :root { --bg: #0b0f19; --card: #111827; --border: #1f2937; --text: #f3f4f6; --muted: #9ca3af; --accent: #00d2ff; --green: #10b981; --red: #ef4444; --yellow: #f59e0b; }
+    :root { --bg: #0b0f19; --card: #111827; --border: #1f2937; --text: #f3f4f6; --muted: #9ca3af; --accent: #00d2ff; --green: #10b981; --red: #ef4444; }
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
     body { background: var(--bg); color: var(--text); padding: 16px; }
     .wrap { max-width: 980px; margin: 0 auto; }
@@ -16,6 +16,7 @@
     .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
     input, select, button { padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 13px; }
     button { cursor: pointer; font-weight: 700; }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
     .btn-green { background: var(--green); color: #052e16; border: none; }
     .btn-red { background: var(--red); color: #fff; border: none; }
     .btn-blue { background: var(--accent); color: #06222c; border: none; }
@@ -73,96 +74,171 @@
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
     import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
     import { getDatabase, ref, push, set, onValue } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
+
     const firebaseConfig = {
-  apiKey: "AIzaSyBB_TqI7gm9-6RwfUmiIMqNDs_J5_HVXss",
-  authDomain: "tradex-e7d35.firebaseapp.com",
-  databaseURL: "https://tradex-e7d35-default-rtdb.asia-southeast1.firebasedatabase.app",
-  projectId: "tradex-e7d35",
-  storageBucket: "tradex-e7d35.firebasestorage.app",
-  messagingSenderId: "259528679509",
-  appId: "1:259528679509:web:6b37d15cfaebb73e1ff4dc"
-};
+      apiKey: "AIzaSyBB_TqI7gm9-6RwfUmiIMqNDs_J5_HVXss",
+      authDomain: "tradex-e7d35.firebaseapp.com",
+      databaseURL: "https://tradex-e7d35-default-rtdb.asia-southeast1.firebasedatabase.app",
+      projectId: "tradex-e7d35",
+      storageBucket: "tradex-e7d35.firebasestorage.app",
+      messagingSenderId: "259528679509",
+      appId: "1:259528679509:web:6b37d15cfaebb73e1ff4dc"
+    };
     const API_BASE = "https://tradex-backend-9k14.onrender.com";
     const ADMIN_EMAIL = "shadowmonster284@gmail.com";
-    const app = initializeApp(firebaseConfig), auth = getAuth(app), db = getDatabase(app);
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getDatabase(app);
+
     let adminUser = null;
+    let unsubOrders = null;
+    let unsubWithdrawals = null;
+
+    function escapeHtml(value) {
+      return String(value ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function safeImageSrc(src) {
+      const s = String(src || "").trim();
+      if (/^https:\/\//i.test(s) || /^data:image\/(png|jpeg|jpg|webp);base64,/i.test(s)) {
+        return escapeHtml(s);
+      }
+      return "";
+    }
 
     document.getElementById("adminLoginBtn").onclick = async () => {
-      try { await signInWithEmailAndPassword(auth, document.getElementById("adminEmail").value.trim(), document.getElementById("adminPass").value); }
-      catch (e) { document.getElementById("loginErr").textContent = e.message; }
+      const errEl = document.getElementById("loginErr");
+      errEl.textContent = "";
+      try {
+        await signInWithEmailAndPassword(
+          auth,
+          document.getElementById("adminEmail").value.trim(),
+          document.getElementById("adminPass").value
+        );
+      } catch (e) {
+        errEl.textContent = e.message;
+      }
     };
+
     document.getElementById("logoutBtn").onclick = () => signOut(auth);
 
-    onAuthStateChanged(auth, (user) => {
-      const isAdmin = user && (user.email || "").toLowerCase() === ADMIN_EMAIL.toLowerCase();
+    onAuthStateChanged(auth, async (user) => {
+      const errEl = document.getElementById("loginErr");
+      const isAdmin = Boolean(user && (user.email || "").toLowerCase() === ADMIN_EMAIL.toLowerCase());
+
+      if (user && !isAdmin) {
+        adminUser = null;
+        errEl.textContent = "This account is not authorized as admin.";
+        await signOut(auth);
+        return;
+      }
+
       adminUser = isAdmin ? user : null;
       document.getElementById("loginCard").classList.toggle("hidden", isAdmin);
       document.getElementById("dash").classList.toggle("hidden", !isAdmin);
       document.getElementById("logoutBtn").classList.toggle("hidden", !isAdmin);
-      if (isAdmin) { loadOrders(); loadWithdrawals(); }
+
+      if (unsubOrders) { unsubOrders(); unsubOrders = null; }
+      if (unsubWithdrawals) { unsubWithdrawals(); unsubWithdrawals = null; }
+
+      if (isAdmin) {
+        loadOrders();
+        loadWithdrawals();
+      }
     });
 
     document.getElementById("postAdBtn").onclick = async () => {
-      await set(push(ref(db, "ads")), {
-        side: document.getElementById("adSide").value,
-        asset: document.getElementById("adAsset").value,
-        merchant: document.getElementById("adMerchant").value.trim(),
-        price: Number(document.getElementById("adPrice").value || 88.4),
-        min: Number(document.getElementById("adMin").value || 500),
-        max: Number(document.getElementById("adMax").value || 100000),
-        methods: ["UPI", "IMPS", "Bank Transfer"],
-        payDetails: document.getElementById("adPay").value.trim(),
-        ownerUid: adminUser.uid,
-        active: true,
-        createdAt: Date.now()
-      });
-      alert("Ad published.");
+      if (!adminUser) return alert("Admin sign-in required.");
+      const min = Number(document.getElementById("adMin").value || 500);
+      const max = Number(document.getElementById("adMax").value || 100000);
+      if (min > max) return alert("Min INR cannot be greater than Max INR.");
+
+      const btn = document.getElementById("postAdBtn");
+      btn.disabled = true;
+      try {
+        await set(push(ref(db, "ads")), {
+          side: document.getElementById("adSide").value,
+          asset: document.getElementById("adAsset").value,
+          merchant: document.getElementById("adMerchant").value.trim(),
+          price: Number(document.getElementById("adPrice").value || 88.4),
+          min,
+          max,
+          methods: ["UPI", "IMPS", "Bank Transfer"],
+          payDetails: document.getElementById("adPay").value.trim(),
+          ownerUid: adminUser.uid,
+          active: true,
+          createdAt: Date.now()
+        });
+        alert("Ad published.");
+      } catch (e) {
+        alert(e.message);
+      } finally {
+        btn.disabled = false;
+      }
     };
 
     async function apiPost(path, body = {}) {
-      const token = await adminUser.getIdToken();
+      if (!adminUser) throw new Error("Not signed in as admin");
+      const token = await adminUser.getIdToken(true);
       const res = await fetch(`${API_BASE}${path}`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify(body)
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "Request failed");
       return data;
     }
 
     function loadOrders() {
-      onValue(ref(db, "orders"), (snap) => {
+      unsubOrders = onValue(ref(db, "orders"), (snap) => {
         const orders = Object.entries(snap.val() || {}).map(([id, v]) => ({ id, ...v })).reverse();
         const el = document.getElementById("ordersContainer");
-        if (!orders.length) return (el.innerHTML = "No orders yet.");
-        el.innerHTML = orders.map((o) => `
-          <div class="item">
-            <div><strong>#${o.id.slice(-6).toUpperCase()}</strong> — ${o.status} | ₹${o.inrAmount} (${o.cryptoAmount} ${o.asset})</div>
-            <div style="font-size:12px;color:#9ca3af;margin-top:4px">UTR: ${o.utr || "N/A"} | Buyer: ${o.buyerUid} | Seller: ${o.sellerUid}</div>
-            ${(o.proofDataUrl || o.proofUrl) ? `<img class="proof-img" src="${o.proofDataUrl || o.proofUrl}" alt="Proof" />` : ""}
-            <div class="actions">
-              <button class="btn-green" onclick="window.orderAction('${o.id}', 'release')">Release Escrow to Buyer</button>
-              <button class="btn-red" onclick="window.orderAction('${o.id}', 'cancel')">Cancel & Refund Seller</button>
+        if (!orders.length) {
+          el.textContent = "No orders yet.";
+          return;
+        }
+        el.innerHTML = orders.map((o) => {
+          const imgSrc = safeImageSrc(o.proofDataUrl || o.proofUrl);
+          const finalized = ["COMPLETED", "CANCELLED"].includes(o.status);
+          return `
+            <div class="item">
+              <div><strong>#${escapeHtml(o.id.slice(-6).toUpperCase())}</strong> — ${escapeHtml(o.status)} | ₹${escapeHtml(o.inrAmount)} (${escapeHtml(o.cryptoAmount)} ${escapeHtml(o.asset)})</div>
+              <div style="font-size:12px;color:#9ca3af;margin-top:4px">UTR: ${escapeHtml(o.utr || "N/A")} | Buyer: ${escapeHtml(o.buyerUid)} | Seller: ${escapeHtml(o.sellerUid)}</div>
+              ${imgSrc ? `<img class="proof-img" src="${imgSrc}" alt="Proof" />` : ""}
+              ${!finalized ? `
+                <div class="actions">
+                  <button class="btn-green" onclick="window.orderAction('${escapeHtml(o.id)}', 'release')">Release Escrow to Buyer</button>
+                  <button class="btn-red" onclick="window.orderAction('${escapeHtml(o.id)}', 'cancel')">Cancel & Refund Seller</button>
+                </div>` : ""}
             </div>
-          </div>
-        `).join("");
+          `;
+        }).join("");
       });
     }
 
     function loadWithdrawals() {
-      onValue(ref(db, "withdraw_requests"), (snap) => {
+      unsubWithdrawals = onValue(ref(db, "withdraw_requests"), (snap) => {
         const list = Object.entries(snap.val() || {}).map(([id, v]) => ({ id, ...v })).reverse();
         const el = document.getElementById("withdrawContainer");
-        if (!list.length) return (el.innerHTML = "No withdrawal requests.");
+        if (!list.length) {
+          el.textContent = "No withdrawal requests.";
+          return;
+        }
         el.innerHTML = list.map((w) => `
           <div class="item">
-            <div><strong>${w.amount} USDT</strong> — ${w.status} | ${w.email || w.uid}</div>
-            <div style="font-size:12px;color:#9ca3af;margin-top:4px">To: ${w.toAddress}</div>
+            <div><strong>${escapeHtml(w.amount)} USDT</strong> — ${escapeHtml(w.status)} | ${escapeHtml(w.email || w.uid)}</div>
+            <div style="font-size:12px;color:#9ca3af;margin-top:4px">To: ${escapeHtml(w.toAddress)}</div>
             ${w.status === "PENDING" ? `
               <div class="actions">
-                <button class="btn-green" onclick="window.withdrawAction('${w.id}', 'approve')">Approve (Mark Sent)</button>
-                <button class="btn-red" onclick="window.withdrawAction('${w.id}', 'reject')">Reject & Refund</button>
+                <button class="btn-green" onclick="window.withdrawAction('${escapeHtml(w.id)}', 'approve')">Approve (Mark Sent)</button>
+                <button class="btn-red" onclick="window.withdrawAction('${escapeHtml(w.id)}', 'reject')">Reject & Refund</button>
               </div>` : ""}
           </div>
         `).join("");
@@ -170,14 +246,20 @@
     }
 
     window.orderAction = async (orderId, action) => {
-      try { await apiPost(`/api/orders/${orderId}/${action}`); }
-      catch (e) { alert(e.message); }
+      try {
+        await apiPost(`/api/orders/${encodeURIComponent(orderId)}/${encodeURIComponent(action)}`);
+      } catch (e) {
+        alert(e.message);
+      }
     };
+
     window.withdrawAction = async (reqId, action) => {
       try {
         const txHash = action === "approve" ? prompt("Optional BEP-20 payout txHash:") || "" : "";
-        await apiPost(`/api/admin/withdraw/${reqId}/${action}`, { txHash });
-      } catch (e) { alert(e.message); }
+        await apiPost(`/api/admin/withdraw/${encodeURIComponent(reqId)}/${encodeURIComponent(action)}`, { txHash });
+      } catch (e) {
+        alert(e.message);
+      }
     };
   </script>
 </body>
