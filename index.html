@@ -126,91 +126,260 @@
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
     import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
-    import { getDatabase, ref, onValue, push, set, update, get } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
-    import { getStorage, ref as sRef, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-storage.js";
+    import { getDatabase, ref, onValue, push, get } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
+
     const firebaseConfig = {
-  apiKey: "AIzaSyBB_TqI7gm9-6RwfUmiIMqNDs_J5_HVXss",
-  authDomain: "tradex-e7d35.firebaseapp.com",
-  databaseURL: "https://tradex-e7d35-default-rtdb.asia-southeast1.firebasedatabase.app",
-  projectId: "tradex-e7d35",
-  storageBucket: "tradex-e7d35.firebasestorage.app",
-  messagingSenderId: "259528679509",
-  appId: "1:259528679509:web:6b37d15cfaebb73e1ff4dc"
-};
-    const API_BASE = "https://tradex-backend-9k14.onrender.com", INR_PER_USDT = 88.40;
-    const app = initializeApp(firebaseConfig), auth = getAuth(app), db = getDatabase(app), storage = getStorage(app);
-    let currentUser = null, sideFilter = "BUY", assetFilter = "USDT", payFilter = "ALL", allAds = [], selectedAd = null, activeOrderId = null, timerInterval = null, compressedProofBlob = null;
-    function showBanner(elId, text, ok = true) { const el = document.getElementById(elId); el.textContent = text; el.className = `msg-banner ${ok ? "ok" : "err"}`; }
-    onAuthStateChanged(auth, (user) => { if (!user) return (window.location.href = "auth.html"); currentUser = user; subscribeWallet(user.uid); subscribeAds(); subscribeOrders(user.uid); });
+      apiKey: "AIzaSyBB_TqI7gm9-6RwfUmiIMqNDs_J5_HVXss",
+      authDomain: "tradex-e7d35.firebaseapp.com",
+      databaseURL: "https://tradex-e7d35-default-rtdb.asia-southeast1.firebasedatabase.app",
+      projectId: "tradex-e7d35",
+      storageBucket: "tradex-e7d35.firebasestorage.app",
+      messagingSenderId: "259528679509",
+      appId: "1:259528679509:web:6b37d15cfaebb73e1ff4dc"
+    };
+    const API_BASE = "https://tradex-backend-9k14.onrender.com";
+    const INR_PER_USDT = 88.40;
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getDatabase(app);
+
+    let currentUser = null, sideFilter = "BUY", assetFilter = "USDT", payFilter = "ALL";
+    let allAds = [], selectedAd = null, activeOrderId = null, timerInterval = null, compressedProofBlob = null;
+    let unsubWallet = null, unsubAds = null, unsubOrders = null, unsubChat = null;
+
+    function escapeHtml(value) {
+      return String(value ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function safeImageSrc(src) {
+      const s = String(src || "").trim();
+      if (/^https:\/\//i.test(s) || /^data:image\/(png|jpeg|jpg|webp);base64,/i.test(s) || /^blob:/i.test(s)) {
+        return escapeHtml(s);
+      }
+      return "";
+    }
+
+    function showBanner(elId, text, ok = true) {
+      const el = document.getElementById(elId);
+      el.textContent = text;
+      el.className = `msg-banner ${ok ? "ok" : "err"}`;
+    }
+
+    async function apiFetch(path, options = {}) {
+      if (!currentUser) throw new Error("Not signed in");
+      const token = await currentUser.getIdToken(true);
+      const res = await fetch(`${API_BASE}${path}`, {
+        ...options,
+        headers: {
+          "Content-Type": "application/json",
+          ...(options.headers || {}),
+          Authorization: `Bearer ${token}`
+        }
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Request failed");
+      return data;
+    }
+
+    onAuthStateChanged(auth, (user) => {
+      if (!user) return (window.location.href = "auth.html");
+      currentUser = user;
+      if (unsubWallet) unsubWallet();
+      if (unsubAds) unsubAds();
+      if (unsubOrders) unsubOrders();
+      subscribeWallet(user.uid);
+      subscribeAds();
+      subscribeOrders(user.uid);
+    });
+
     document.getElementById("logoutBtn").onclick = () => signOut(auth).then(() => (window.location.href = "auth.html"));
+
     function subscribeWallet(uid) {
-      onValue(ref(db, `users/${uid}/wallet`), (snap) => {
-        const w = snap.val() || {}, avail = Number(w.usdt_available || 0), escrow = Number(w.usdt_escrow || 0), addr = w.deposit_address || "";
-        document.getElementById("hdrAvail").textContent = `${avail.toFixed(2)} USDT`; document.getElementById("hdrEscrow").textContent = `${escrow.toFixed(2)} USDT`;
+      unsubWallet = onValue(ref(db, `users/${uid}/wallet`), (snap) => {
+        const w = snap.val() || {};
+        const avail = Number(w.usdt_available || 0);
+        const escrow = Number(w.usdt_escrow || 0);
+        const addr = w.deposit_address || "";
+        document.getElementById("hdrAvail").textContent = `${avail.toFixed(2)} USDT`;
+        document.getElementById("hdrEscrow").textContent = `${escrow.toFixed(2)} USDT`;
         document.getElementById("hdrInr").textContent = `≈ ₹${(avail * INR_PER_USDT).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
-        document.getElementById("walAvail").textContent = `${avail.toFixed(2)} USDT`; document.getElementById("walEscrow").textContent = `${escrow.toFixed(2)} USDT`;
-        if (addr) { document.getElementById("noWalletPane").classList.add("hidden"); document.getElementById("hasWalletPane").classList.remove("hidden"); document.getElementById("walAddress").textContent = addr; document.getElementById("walQr").src = `https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=${encodeURIComponent(addr)}`; }
-        else { document.getElementById("noWalletPane").classList.remove("hidden"); document.getElementById("hasWalletPane").classList.add("hidden"); }
+        document.getElementById("walAvail").textContent = `${avail.toFixed(2)} USDT`;
+        document.getElementById("walEscrow").textContent = `${escrow.toFixed(2)} USDT`;
+        if (addr) {
+          document.getElementById("noWalletPane").classList.add("hidden");
+          document.getElementById("hasWalletPane").classList.remove("hidden");
+          document.getElementById("walAddress").textContent = addr;
+          document.getElementById("walQr").src = `https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=${encodeURIComponent(addr)}`;
+        } else {
+          document.getElementById("noWalletPane").classList.remove("hidden");
+          document.getElementById("hasWalletPane").classList.add("hidden");
+        }
       });
     }
-    function subscribeAds() { onValue(ref(db, "ads"), (snap) => { allAds = Object.entries(snap.val() || {}).map(([id, v]) => ({ id, ...v })); renderAds(); }); }
+
+    function subscribeAds() {
+      unsubAds = onValue(ref(db, "ads"), (snap) => {
+        allAds = Object.entries(snap.val() || {}).map(([id, v]) => ({ id, ...v }));
+        renderAds();
+      });
+    }
+
     function renderAds() {
       const list = document.getElementById("adList");
-      const filtered = allAds.filter((ad) => { const methods = Array.isArray(ad.methods) ? ad.methods : (ad.paymentMethod ? [ad.paymentMethod] : ["UPI"]); return (!ad.side || ad.side === sideFilter) && (!ad.asset || ad.asset === assetFilter) && (payFilter === "ALL" || methods.includes(payFilter)) && ad.active !== false; });
-      if (!filtered.length) return (list.innerHTML = `<div class="empty">No ${sideFilter} offers for ${assetFilter} right now.</div>`);
-      list.innerHTML = filtered.map((ad) => { const methods = Array.isArray(ad.methods) ? ad.methods : [ad.paymentMethod || "UPI"]; const rate = Number(ad.price || INR_PER_USDT); return `<div class="ad-card"><div class="ad-top"><div><div class="merchant">${ad.merchant || "Verified Merchant"} <span class="badge">Verified</span></div><div class="meta">Limit: ₹${Number(ad.min || 500).toLocaleString("en-IN")} – ₹${Number(ad.max || 50000).toLocaleString("en-IN")}</div></div><div><div class="price-inr">₹${rate.toFixed(2)}</div><div class="price-unit">per ${ad.asset || "USDT"}</div></div></div><div class="ad-bottom"><div class="methods">${methods.map((m) => `<span class="method-tag">${m}</span>`).join("")}</div><button class="trade-btn ${sideFilter === "BUY" ? "buy" : "sell"}" data-ad-id="${ad.id}">${sideFilter === "BUY" ? "Buy" : "Sell"} ${ad.asset || "USDT"}</button></div></div>`; }).join("");
+      const filtered = allAds.filter((ad) => {
+        const methods = Array.isArray(ad.methods) ? ad.methods : (ad.paymentMethod ? [ad.paymentMethod] : ["UPI"]);
+        return (!ad.side || ad.side === sideFilter) && (!ad.asset || ad.asset === assetFilter) && (payFilter === "ALL" || methods.includes(payFilter)) && ad.active !== false;
+      });
+      if (!filtered.length) {
+        list.innerHTML = `<div class="empty">No ${escapeHtml(sideFilter)} offers for ${escapeHtml(assetFilter)} right now.</div>`;
+        return;
+      }
+      list.innerHTML = filtered.map((ad) => {
+        const methods = Array.isArray(ad.methods) ? ad.methods : [ad.paymentMethod || "UPI"];
+        const rate = Number(ad.price || INR_PER_USDT);
+        return `<div class="ad-card"><div class="ad-top"><div><div class="merchant">${escapeHtml(ad.merchant || "Verified Merchant")} <span class="badge">Verified</span></div><div class="meta">Limit: ₹${Number(ad.min || 500).toLocaleString("en-IN")} – ₹${Number(ad.max || 50000).toLocaleString("en-IN")}</div></div><div><div class="price-inr">₹${rate.toFixed(2)}</div><div class="price-unit">per ${escapeHtml(ad.asset || "USDT")}</div></div></div><div class="ad-bottom"><div class="methods">${methods.map((m) => `<span class="method-tag">${escapeHtml(m)}</span>`).join("")}</div><button class="trade-btn ${sideFilter === "BUY" ? "buy" : "sell"}" data-ad-id="${escapeHtml(ad.id)}">${sideFilter === "BUY" ? "Buy" : "Sell"} ${escapeHtml(ad.asset || "USDT")}</button></div></div>`;
+      }).join("");
       list.querySelectorAll("[data-ad-id]").forEach((btn) => (btn.onclick = () => openCreateOrder(allAds.find((a) => a.id === btn.dataset.adId))));
     }
+
     document.querySelectorAll(".toggle-btn").forEach((b) => (b.onclick = () => { document.querySelectorAll(".toggle-btn").forEach((x) => x.classList.remove("active")); b.classList.add("active"); sideFilter = b.dataset.side; renderAds(); }));
     document.querySelectorAll("#assetChips .chip").forEach((b) => (b.onclick = () => { document.querySelectorAll("#assetChips .chip").forEach((x) => x.classList.remove("active")); b.classList.add("active"); assetFilter = b.dataset.asset; renderAds(); }));
     document.querySelectorAll("#payChips .chip").forEach((b) => (b.onclick = () => { document.querySelectorAll("#payChips .chip").forEach((x) => x.classList.remove("active")); b.classList.add("active"); payFilter = b.dataset.pay; renderAds(); }));
+
     function subscribeOrders(uid) {
-      onValue(ref(db, "orders"), (snap) => {
+      unsubOrders = onValue(ref(db, "orders"), (snap) => {
         const mine = Object.entries(snap.val() || {}).map(([id, v]) => ({ id, ...v })).filter((o) => o.buyerUid === uid || o.sellerUid === uid).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
         const el = document.getElementById("orderList");
-        if (!mine.length) return (el.innerHTML = `<div class="empty">No active or past orders yet.</div>`);
-        el.innerHTML = mine.map((o) => `<div class="ad-card" style="cursor:pointer" data-order-id="${o.id}"><div class="ad-top"><div><div class="merchant">#${o.id.slice(-6).toUpperCase()} — ${o.asset || "USDT"}</div><div class="meta">₹${Number(o.inrAmount || 0).toLocaleString("en-IN")} (${Number(o.cryptoAmount || 0).toFixed(2)} ${o.asset || "USDT"})</div></div><span class="badge">${o.status || "OPEN"}</span></div></div>`).join("");
+        if (!mine.length) {
+          el.innerHTML = `<div class="empty">No active or past orders yet.</div>`;
+          return;
+        }
+        el.innerHTML = mine.map((o) => `<div class="ad-card" style="cursor:pointer" data-order-id="${escapeHtml(o.id)}"><div class="ad-top"><div><div class="merchant">#${escapeHtml(o.id.slice(-6).toUpperCase())} — ${escapeHtml(o.asset || "USDT")}</div><div class="meta">₹${Number(o.inrAmount || 0).toLocaleString("en-IN")} (${Number(o.cryptoAmount || 0).toFixed(2)} ${escapeHtml(o.asset || "USDT")})</div></div><span class="badge">${escapeHtml(o.status || "OPEN")}</span></div></div>`).join("");
         el.querySelectorAll("[data-order-id]").forEach((card) => (card.onclick = () => openActiveOrder(card.dataset.orderId)));
       });
     }
+
     function openCreateOrder(ad) {
-      selectedAd = ad; activeOrderId = null; document.getElementById("orderMsg").className = "msg-banner";
-      document.getElementById("createOrderPane").classList.remove("hidden"); document.getElementById("activeOrderPane").classList.add("hidden");
-      document.getElementById("orderModalTitle").textContent = `${sideFilter} ${ad.asset || "USDT"}`; document.getElementById("ordMerchant").textContent = ad.merchant || "Verified Merchant";
-      document.getElementById("ordRate").textContent = `₹${Number(ad.price || INR_PER_USDT).toFixed(2)}`; document.getElementById("ordLimits").textContent = `₹${ad.min || 500} – ₹${ad.max || 50000}`;
-      document.getElementById("ordAssetLbl").textContent = ad.asset || "USDT"; document.getElementById("ordInrInput").value = ""; document.getElementById("ordCryptoOut").value = "0.00";
+      if (!ad) return;
+      selectedAd = ad; activeOrderId = null;
+      document.getElementById("orderMsg").className = "msg-banner";
+      document.getElementById("createOrderPane").classList.remove("hidden");
+      document.getElementById("activeOrderPane").classList.add("hidden");
+      document.getElementById("orderModalTitle").textContent = `${sideFilter} ${ad.asset || "USDT"}`;
+      document.getElementById("ordMerchant").textContent = ad.merchant || "Verified Merchant";
+      document.getElementById("ordRate").textContent = `₹${Number(ad.price || INR_PER_USDT).toFixed(2)}`;
+      document.getElementById("ordLimits").textContent = `₹${ad.min || 500} – ₹${ad.max || 50000}`;
+      document.getElementById("ordAssetLbl").textContent = ad.asset || "USDT";
+      document.getElementById("ordInrInput").value = "";
+      document.getElementById("ordCryptoOut").value = "0.00";
       document.getElementById("orderModal").classList.add("open");
     }
-    document.getElementById("ordInrInput").oninput = (e) => { if (selectedAd) document.getElementById("ordCryptoOut").value = (Number(e.target.value || 0) / Number(selectedAd.price || INR_PER_USDT)).toFixed(4); };
+
+    document.getElementById("ordInrInput").oninput = (e) => {
+      if (selectedAd) document.getElementById("ordCryptoOut").value = (Number(e.target.value || 0) / Number(selectedAd.price || INR_PER_USDT)).toFixed(4);
+    };
+
     document.getElementById("confirmCreateOrderBtn").onclick = async () => {
       if (!selectedAd || !currentUser) return;
-      const inr = Number(document.getElementById("ordInrInput").value || 0), min = Number(selectedAd.min || 500), max = Number(selectedAd.max || 50000);
+      const inr = Number(document.getElementById("ordInrInput").value || 0);
+      const min = Number(selectedAd.min || 500);
+      const max = Number(selectedAd.max || 50000);
       if (inr < min || inr > max) return showBanner("orderMsg", `Enter an amount between ₹${min} and ₹${max}.`, false);
-      const rate = Number(selectedAd.price || INR_PER_USDT), newRef = push(ref(db, "orders"));
-      await set(newRef, { adId: selectedAd.id, side: sideFilter, asset: selectedAd.asset || "USDT", buyerUid: sideFilter === "BUY" ? currentUser.uid : (selectedAd.ownerUid || "merchant"), sellerUid: sideFilter === "SELL" ? currentUser.uid : (selectedAd.ownerUid || "merchant"), payDetails: selectedAd.payDetails || "UPI: tradex@upi", inrAmount: inr, cryptoAmount: Number((inr / rate).toFixed(4)), rate, status: "ESCROW_ACTIVE", expiresAt: Date.now() + 900000, createdAt: Date.now() });
-      openActiveOrder(newRef.key);
+      const btn = document.getElementById("confirmCreateOrderBtn");
+      btn.disabled = true;
+      try {
+        const data = await apiFetch("/api/orders/create", {
+          method: "POST",
+          body: JSON.stringify({ adId: selectedAd.id, inrAmount: inr, side: sideFilter })
+        });
+        openActiveOrder(data.orderId);
+      } catch (err) {
+        showBanner("orderMsg", err.message, false);
+      } finally {
+        btn.disabled = false;
+      }
     };
+
     async function openActiveOrder(orderId) {
-      activeOrderId = orderId; compressedProofBlob = null; document.getElementById("orderMsg").className = "msg-banner";
-      document.getElementById("createOrderPane").classList.add("hidden"); document.getElementById("activeOrderPane").classList.remove("hidden"); document.getElementById("orderModal").classList.add("open");
-      const snap = await get(ref(db, `orders/${orderId}`)); if (!snap.exists()) return; const o = snap.val();
-      document.getElementById("orderModalTitle").textContent = `Order #${orderId.slice(-6).toUpperCase()}`; document.getElementById("actOrderId").textContent = orderId;
-      document.getElementById("actAmount").textContent = `₹${o.inrAmount} / ${o.cryptoAmount} ${o.asset}`; document.getElementById("actStatus").textContent = o.status;
-      document.getElementById("actPayDetails").textContent = o.payDetails || "UPI: tradex@upi"; document.getElementById("utrInput").value = o.utr || "";
-      const prev = document.getElementById("proofPreview"); const existingProof = o.proofDataUrl || o.proofUrl; if (existingProof) { prev.src = existingProof; prev.style.display = "block"; } else { prev.style.display = "none"; }
+      activeOrderId = orderId;
+      compressedProofBlob = null;
+      document.getElementById("orderMsg").className = "msg-banner";
+      document.getElementById("createOrderPane").classList.add("hidden");
+      document.getElementById("activeOrderPane").classList.remove("hidden");
+      document.getElementById("orderModal").classList.add("open");
+
+      const snap = await get(ref(db, `orders/${orderId}`));
+      if (!snap.exists()) return;
+      const o = snap.val();
+
+      document.getElementById("orderModalTitle").textContent = `Order #${orderId.slice(-6).toUpperCase()}`;
+      document.getElementById("actOrderId").textContent = orderId;
+      document.getElementById("actAmount").textContent = `₹${o.inrAmount} / ${o.cryptoAmount} ${o.asset}`;
+      document.getElementById("actStatus").textContent = o.status;
+      document.getElementById("actPayDetails").textContent = o.payDetails || "UPI: tradex@upi";
+      document.getElementById("utrInput").value = o.utr || "";
+
+      const prev = document.getElementById("proofPreview");
+      const safeSrc = safeImageSrc(o.proofDataUrl || o.proofUrl);
+      if (safeSrc) { prev.src = safeSrc; prev.style.display = "block"; } else { prev.style.display = "none"; }
+
       if (timerInterval) clearInterval(timerInterval);
-      timerInterval = setInterval(() => { const left = Math.max(0, Math.floor(((o.expiresAt || Date.now()) - Date.now()) / 1000)); document.getElementById("escrowTimer").textContent = `${String(Math.floor(left / 60)).padStart(2, "0")}:${String(left % 60).padStart(2, "0")}`; if (left <= 0) clearInterval(timerInterval); }, 1000);
-      onValue(ref(db, `orders/${orderId}/chat`), (cSnap) => { const msgs = Object.values(cSnap.val() || {}); const box = document.getElementById("chatBox"); box.innerHTML = msgs.map((m) => `<div class="chat-msg"><span>${m.sender}:</span> ${m.text}</div>`).join(""); box.scrollTop = box.scrollHeight; });
+      timerInterval = setInterval(() => {
+        const left = Math.max(0, Math.floor(((o.expiresAt || Date.now()) - Date.now()) / 1000));
+        document.getElementById("escrowTimer").textContent = `${String(Math.floor(left / 60)).padStart(2, "0")}:${String(left % 60).padStart(2, "0")}`;
+        if (left <= 0) clearInterval(timerInterval);
+      }, 1000);
+
+      if (unsubChat) unsubChat();
+      unsubChat = onValue(ref(db, `orders/${orderId}/chat`), (cSnap) => {
+        const msgs = Object.values(cSnap.val() || {});
+        const box = document.getElementById("chatBox");
+        box.innerHTML = msgs.map((m) => `<div class="chat-msg"><span>${escapeHtml(m.sender)}:</span> ${escapeHtml(m.text)}</div>`).join("");
+        box.scrollTop = box.scrollHeight;
+      });
     }
+
     document.getElementById("proofFile").onchange = (e) => {
-      const file = e.target.files[0]; if (!file) return; const reader = new FileReader();
-      reader.onload = (ev) => { const img = new Image(); img.onload = () => { const scale = Math.min(1, 1080 / img.width); const canvas = document.createElement("canvas"); canvas.width = img.width * scale; canvas.height = img.height * scale; canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height); canvas.toBlob((blob) => { compressedProofBlob = blob; const prev = document.getElementById("proofPreview"); prev.src = URL.createObjectURL(blob); prev.style.display = "block"; }, "image/jpeg", 0.75); }; img.src = ev.target.result; };
+      const file = e.target.files[0]; if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        const img = new Image();
+        img.onload = () => {
+          const scale = Math.min(1, 1080 / img.width);
+          const canvas = document.createElement("canvas");
+          canvas.width = img.width * scale;
+          canvas.height = img.height * scale;
+          canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+          canvas.toBlob((blob) => {
+            compressedProofBlob = blob;
+            const prev = document.getElementById("proofPreview");
+            prev.src = URL.createObjectURL(blob);
+            prev.style.display = "block";
+          }, "image/jpeg", 0.75);
+        };
+        img.src = ev.target.result;
+      };
       reader.readAsDataURL(file);
     };
-    document.getElementById("proofPreview").onclick = (e) => { document.getElementById("lightboxImg").src = e.target.src; document.getElementById("lightbox").style.display = "flex"; };
+
+    document.getElementById("proofPreview").onclick = (e) => {
+      const safeSrc = safeImageSrc(e.target.src);
+      if (!safeSrc) return;
+      document.getElementById("lightboxImg").src = safeSrc;
+      document.getElementById("lightbox").style.display = "flex";
+    };
     document.getElementById("lightbox").onclick = () => (document.getElementById("lightbox").style.display = "none");
+
     document.getElementById("markPaidBtn").onclick = async () => {
-      if (!activeOrderId) return; const utr = document.getElementById("utrInput").value.trim(); if (!/^\d{12}$/.test(utr)) return showBanner("orderMsg", "Enter a valid 12-digit UTR number.", false);
+      if (!activeOrderId) return;
+      const utr = document.getElementById("utrInput").value.trim();
+      if (!/^\d{12}$/.test(utr)) return showBanner("orderMsg", "Enter a valid 12-digit UTR number.", false);
       try {
         let proofDataUrl = null;
         if (compressedProofBlob) {
@@ -221,22 +390,50 @@
             r.readAsDataURL(compressedProofBlob);
           });
         }
-        const token = await currentUser.getIdToken();
-        const res = await fetch(`${API_BASE}/api/orders/${activeOrderId}/mark-paid`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ utr, proofDataUrl }) });
-        const data = await res.json(); if (!res.ok) throw new Error(data.error || "Failed to mark paid");
-        document.getElementById("actStatus").textContent = "PAID_AWAITING_RELEASE"; showBanner("orderMsg", "UTR and screenshot proof submitted.");
+        await apiFetch(`/api/orders/${encodeURIComponent(activeOrderId)}/mark-paid`, {
+          method: "POST",
+          body: JSON.stringify({ utr, proofDataUrl })
+        });
+        document.getElementById("actStatus").textContent = "PAID_AWAITING_RELEASE";
+        showBanner("orderMsg", "UTR and screenshot proof submitted.");
       } catch (err) { showBanner("orderMsg", err.message, false); }
     };
-    document.getElementById("disputeBtn").onclick = async () => { if (!activeOrderId) return; const token = await currentUser.getIdToken();
-      const res = await fetch(`${API_BASE}/api/orders/${activeOrderId}/dispute`, { method: "POST", headers: { Authorization: `Bearer ${token}` } });
-      const data = await res.json(); if (!res.ok) return showBanner("orderMsg", data.error || "Dispute failed", false);
-      document.getElementById("actStatus").textContent = "DISPUTED"; showBanner("orderMsg", "Dispute raised.", false); };
-    document.getElementById("sendChatBtn").onclick = async () => { if (!activeOrderId || !currentUser) return; const input = document.getElementById("chatInput"); const text = input.value.trim(); if (!text) return; await push(ref(db, `orders/${activeOrderId}/chat`), { sender: currentUser.displayName || "User", text, ts: Date.now() }); input.value = ""; };
+
+    document.getElementById("disputeBtn").onclick = async () => {
+      if (!activeOrderId) return;
+      try {
+        await apiFetch(`/api/orders/${encodeURIComponent(activeOrderId)}/dispute`, { method: "POST" });
+        document.getElementById("actStatus").textContent = "DISPUTED";
+        showBanner("orderMsg", "Dispute raised.", false);
+      } catch (err) { showBanner("orderMsg", err.message, false); }
+    };
+
+    document.getElementById("sendChatBtn").onclick = async () => {
+      if (!activeOrderId || !currentUser) return;
+      const input = document.getElementById("chatInput");
+      const text = input.value.trim();
+      if (!text) return;
+      await push(ref(db, `orders/${activeOrderId}/chat`), { sender: currentUser.displayName || "User", text, ts: Date.now() });
+      input.value = "";
+    };
+
     document.getElementById("copyPayBtn").onclick = () => { navigator.clipboard.writeText(document.getElementById("actPayDetails").textContent); showBanner("orderMsg", "Payment details copied."); };
-    document.getElementById("createWalletBtn").onclick = async () => { try { const token = await currentUser.getIdToken(); const res = await fetch(`${API_BASE}/api/wallet/create`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` } }); const data = await res.json(); if (!res.ok) throw new Error(data.error || "Could not create wallet"); showBanner("walletMsg", "BEP-20 wallet address created."); } catch (err) { showBanner("walletMsg", err.message, false); } };
-    document.getElementById("verifyTxBtn").onclick = async () => { const txHash = document.getElementById("txHashInput").value.trim(); if (!txHash) return showBanner("walletMsg", "Paste a valid BEP-20 txHash.", false); try { const token = await currentUser.getIdToken(); const res = await fetch(`${API_BASE}/api/crypto/verify-deposit`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ txHash }) }); const data = await res.json(); if (!res.ok) throw new Error(data.error || "Verification failed"); showBanner("walletMsg", "Deposit verified and credited!"); } catch (err) { showBanner("walletMsg", err.message, false); } };
+    document.getElementById("createWalletBtn").onclick = async () => {
+      try {
+        await apiFetch("/api/wallet/create", { method: "POST" });
+        showBanner("walletMsg", "BEP-20 wallet address created.");
+      } catch (err) { showBanner("walletMsg", err.message, false); }
+    };
+    document.getElementById("verifyTxBtn").onclick = async () => {
+      const txHash = document.getElementById("txHashInput").value.trim();
+      if (!txHash) return showBanner("walletMsg", "Paste a valid BEP-20 txHash.", false);
+      try {
+        await apiFetch("/api/crypto/verify-deposit", { method: "POST", body: JSON.stringify({ txHash }) });
+        showBanner("walletMsg", "Deposit verified and credited!");
+      } catch (err) { showBanner("walletMsg", err.message, false); }
+    };
     document.getElementById("copyAddrBtn").onclick = () => { navigator.clipboard.writeText(document.getElementById("walAddress").textContent); showBanner("walletMsg", "Deposit address copied."); };
-    document.getElementById("closeOrderModal").onclick = () => document.getElementById("orderModal").classList.remove("open");
+    document.getElementById("closeOrderModal").onclick = () => { if (timerInterval) clearInterval(timerInterval); document.getElementById("orderModal").classList.remove("open"); };
     document.getElementById("openWalletBtn").onclick = () => document.getElementById("walletModal").classList.add("open");
     document.getElementById("closeWalletModal").onclick = () => document.getElementById("walletModal").classList.remove("open");
     document.getElementById("navMarket").onclick = () => { document.getElementById("viewMarket").classList.remove("hidden"); document.getElementById("viewOrders").classList.add("hidden"); document.getElementById("navMarket").classList.add("active"); document.getElementById("navOrders").classList.remove("active"); };
