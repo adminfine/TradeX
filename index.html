@@ -3,40 +3,33 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>TradeX — INR to Crypto P2P</title>
+  <title>TradeX — Live INR to Crypto P2P</title>
   <style>
     :root {
-      --bg: #07131e;
-      --card: #0e1f2f;
-      --border: #1b344a;
-      --teal: #00d4c6;
-      --teal-dark: #00a89d;
-      --red: #ff5c72;
-      --text: #eaf6ff;
-      --muted: #8aa3b8;
+      --bg: #07131e; --card: #0e1f2f; --border: #1b344a;
+      --teal: #00d4c6; --teal-dark: #00a89d; --red: #ff5c72;
+      --text: #eaf6ff; --muted: #8aa3b8;
     }
     * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
     body { margin: 0; background: var(--bg); color: var(--text); }
     header {
       display: flex; justify-content: space-between; align-items: center;
       padding: 14px 20px; background: #0a1826; border-bottom: 1px solid var(--border);
-      position: sticky; top: 0; z-index: 10;
+      position: sticky; top: 0; z-index: 10; flex-wrap: wrap; gap: 10px;
     }
-    .brand { font-size: 1.35rem; font-weight: 800; letter-spacing: 0.5px; }
+    .brand { font-size: 1.35rem; font-weight: 800; }
     .brand span { color: var(--teal); }
     .btn {
-      background: var(--teal); color: #04131a; border: none; padding: 9px 16px;
-      border-radius: 8px; font-weight: 700; cursor: pointer; font-size: 0.9rem;
+      background: var(--teal); color: #04131a; border: none; padding: 9px 14px;
+      border-radius: 8px; font-weight: 700; cursor: pointer; font-size: 0.85rem;
     }
     .btn:hover { background: var(--teal-dark); }
-    .btn-outline {
-      background: transparent; color: var(--text); border: 1px solid var(--border);
-    }
+    .btn-outline { background: transparent; color: var(--text); border: 1px solid var(--border); }
     .btn-sell { background: var(--red); color: #fff; }
-    .container { max-width: 920px; margin: 24px auto; padding: 0 16px; }
-    .tabs { display: flex; gap: 10px; margin-bottom: 18px; }
+    .container { max-width: 920px; margin: 22px auto; padding: 0 16px; }
+    .tabs { display: flex; gap: 10px; margin-bottom: 16px; flex-wrap: wrap; align-items: center; }
     .tab {
-      padding: 10px 22px; border-radius: 8px; border: 1px solid var(--border);
+      padding: 9px 20px; border-radius: 8px; border: 1px solid var(--border);
       background: var(--card); color: var(--muted); font-weight: 700; cursor: pointer;
     }
     .tab.active-buy { background: rgba(0,212,198,0.15); color: var(--teal); border-color: var(--teal); }
@@ -53,19 +46,18 @@
       display: inline-block; padding: 3px 8px; border-radius: 5px;
       font-size: 0.75rem; background: #142a3f; color: #9be8e2; margin-top: 6px; margin-right: 4px;
     }
-    /* Modal */
     .modal-bg {
-      display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.75);
+      display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.78);
       align-items: center; justify-content: center; padding: 16px; z-index: 50;
     }
     .modal {
       background: var(--card); border: 1px solid var(--border); border-radius: 14px;
-      width: 100%; max-width: 420px; padding: 20px;
+      width: 100%; max-width: 430px; padding: 20px; max-height: 90vh; overflow-y: auto;
     }
     .modal h3 { margin: 0 0 12px; }
-    input {
-      width: 100%; padding: 10px 12px; margin: 6px 0 12px; border-radius: 8px;
-      border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 0.95rem;
+    input, select {
+      width: 100%; padding: 10px 12px; margin: 5px 0 12px; border-radius: 8px;
+      border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 0.92rem;
     }
     .upi-box {
       background: var(--bg); border: 1px dashed var(--teal); border-radius: 8px;
@@ -73,15 +65,18 @@
     }
     .timer { color: #ffcc66; font-weight: 700; float: right; }
     .row { display: flex; justify-content: space-between; gap: 10px; }
+    .admin-link { color: var(--teal); font-size: 0.85rem; text-decoration: none; margin-right: 8px; }
   </style>
 </head>
 <body>
 
 <header>
   <div class="brand">Trade<span>X</span></div>
-  <div>
-    <span id="userLabel" style="color:var(--muted); margin-right:10px; font-size:0.85rem;"></span>
-    <button class="btn btn-outline" id="authBtn" onclick="openModal('authModal')">Login / Sign Up</button>
+  <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+    <a href="admin.html" class="admin-link" id="adminLink" style="display:none;">Admin Panel</a>
+    <span id="userLabel" style="color:var(--muted); font-size:0.85rem;"></span>
+    <button class="btn" id="postAdBtn" style="display:none;" onclick="openModal('adModal')">+ Post Ad</button>
+    <button class="btn btn-outline" id="authBtn" onclick="handleAuthClick()">Login / Sign Up</button>
   </div>
 </header>
 
@@ -90,135 +85,267 @@
     <button class="tab active-buy" id="buyTab" onclick="switchSide('buy')">Buy USDT</button>
     <button class="tab" id="sellTab" onclick="switchSide('sell')">Sell USDT</button>
   </div>
-  <div id="adList"></div>
+  <div id="adList"><p class="meta">Loading live offers...</p></div>
 </div>
 
 <!-- Auth Modal -->
 <div class="modal-bg" id="authModal">
   <div class="modal">
-    <h3>Login to TradeX</h3>
+    <h3>TradeX Account</h3>
     <input type="email" id="emailInput" placeholder="Email address" />
-    <input type="password" id="passInput" placeholder="Password" />
+    <input type="password" id="passInput" placeholder="Password (min 6 chars)" />
     <div class="row">
-      <button class="btn" style="flex:1" onclick="loginDemo()">Continue</button>
-      <button class="btn btn-outline" onclick="closeModal('authModal')">Cancel</button>
+      <button class="btn" style="flex:1" onclick="signInUser()">Login</button>
+      <button class="btn btn-outline" style="flex:1" onclick="signUpUser()">Sign Up</button>
     </div>
+    <button class="btn btn-outline" style="width:100%; margin-top:8px;" onclick="closeModal('authModal')">Cancel</button>
+    <p id="authMsg" class="meta" style="color:var(--red);"></p>
   </div>
 </div>
 
-<!-- Order / Escrow Modal -->
+<!-- Post Live Ad Modal -->
+<div class="modal-bg" id="adModal">
+  <div class="modal">
+    <h3>Post Live P2P Ad</h3>
+    <select id="adSide">
+      <option value="buy">Buy Ad (Users buy USDT from you)</option>
+      <option value="sell">Sell Ad (Users sell USDT to you)</option>
+    </select>
+    <input type="number" step="0.01" id="adPrice" placeholder="Price in INR (e.g. 92.50)" />
+    <input type="number" step="0.01" id="adAvail" placeholder="Available USDT (e.g. 500)" />
+    <input type="text" id="adLimit" placeholder="Limit (e.g. ₹1,000 – ₹50,000)" />
+    <input type="text" id="adUpi" placeholder="Your UPI ID (e.g. name@okaxis)" />
+    <div class="row">
+      <button class="btn" style="flex:1" onclick="publishAd()">Publish Ad</button>
+      <button class="btn btn-outline" onclick="closeModal('adModal')">Cancel</button>
+    </div>
+    <p id="adMsg" class="meta"></p>
+  </div>
+</div>
+
+<!-- Active Order / Escrow Modal -->
 <div class="modal-bg" id="orderModal">
   <div class="modal">
     <h3>Active Escrow <span class="timer" id="timerDisplay">15:00</span></h3>
     <p class="meta" id="orderSummary"></p>
     <div class="upi-box">
-      <strong>Pay directly to Seller UPI:</strong><br/>
-      <span id="sellerUpi" style="color:var(--teal); font-weight:700;"></span>
-      <br/><small style="color:var(--muted);">Send exact INR, then enter the 12-digit UTR below.</small>
+      <strong>Pay directly to UPI:</strong><br/>
+      <span id="sellerUpi" style="color:var(--teal); font-weight:700;"></span><br/>
+      <small style="color:var(--muted);">Send exact INR, then enter the 12-digit UTR below.</small>
     </div>
     <input type="text" id="utrInput" maxlength="12" placeholder="Enter 12-digit UTR Number" />
     <div class="row">
       <button class="btn" style="flex:1" onclick="submitUtr()">I've Paid</button>
       <button class="btn btn-outline" onclick="closeModal('orderModal')">Close</button>
     </div>
-    <p id="orderStatus" style="font-size:0.85rem; color:var(--teal); margin-top:10px;"></p>
+    <p id="orderStatus" class="meta" style="color:var(--teal); margin-top:10px;"></p>
   </div>
 </div>
 
-<script>
-  // Update this URL after deploying server.js to Render
-  const API_BASE = "https://your-tradex-backend.onrender.com";
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+  import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, onAuthStateChanged }
+    from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+  import { getDatabase, ref, onValue, push, set }
+    from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 
-  let currentSide = "buy";
-  let timerId = null;
-  let activeOrder = null;
+  const API_BASE = "https://tradex-backend-9k14.onrender.com";
+  const ADMIN_EMAIL = "shadowmonster284@gmail.com";
 
-  const ads = {
-    buy: [
-      { id: 1, trader: "Arjun_P2P", trades: "412 orders | 99%", price: 89.50, available: "1,250 USDT", limit: "₹1,000 – ₹50,000", upi: "arjunp2p@upi", methods: ["UPI", "IMPS"] },
-      { id: 2, trader: "QuickCryptoIN", trades: "189 orders | 98%", price: 89.80, available: "800 USDT", limit: "₹500 – ₹25,000", upi: "quickcrypto@ybl", methods: ["UPI", "PhonePe"] }
-    ],
-    sell: [
-      { id: 3, trader: "DesiDesk", trades: "620 orders | 99%", price: 88.90, available: "2,000 USDT", limit: "₹2,000 – ₹80,000", upi: "desidesk@okicici", methods: ["UPI", "Bank"] }
-    ]
+  const firebaseConfig = {
+    apiKey: "AIzaSyBB_TqI7gm9-6RwfUmiIMqNDs_J5_HVXss",
+    authDomain: "tradex-e7d35.firebaseapp.com",
+    databaseURL: "https://tradex-e7d35-default-rtdb.asia-southeast1.firebasedatabase.app",
+    projectId: "tradex-e7d35",
+    storageBucket: "tradex-e7d35.firebasestorage.app",
+    messagingSenderId: "259528679509",
+    appId: "1:259528679509:web:6b37d15cfaebb73e1ff4dc"
   };
 
-  function renderAds() {
+  const app = initializeApp(firebaseConfig);
+  const auth = getAuth(app);
+  const db = getDatabase(app);
+
+  let currentUser = null;
+  let currentSide = "buy";
+  let allAds = {};
+  let activeOrderId = null;
+  let timerId = null;
+
+  onAuthStateChanged(auth, (user) => {
+    currentUser = user;
+    if (user) {
+      document.getElementById("userLabel").textContent = user.email;
+      document.getElementById("authBtn").textContent = "Logout";
+      document.getElementById("postAdBtn").style.display = "inline-block";
+      document.getElementById("adminLink").style.display =
+        user.email.toLowerCase() === ADMIN_EMAIL ? "inline-block" : "none";
+    } else {
+      document.getElementById("userLabel").textContent = "";
+      document.getElementById("authBtn").textContent = "Login / Sign Up";
+      document.getElementById("postAdBtn").style.display = "none";
+      document.getElementById("adminLink").style.display = "none";
+    }
+  });
+
+  // Real-time listener for live ads in Firebase
+  onValue(ref(db, "tradex/ads"), (snap) => {
+    allAds = snap.val() || {};
+    renderAds();
+  });
+
+  window.renderAds = () => {
     const list = document.getElementById("adList");
-    list.innerHTML = ads[currentSide].map(ad => `
+    const items = Object.entries(allAds)
+      .map(([id, ad]) => ({ id, ...ad }))
+      .filter((ad) => ad.side === currentSide && ad.active !== false);
+
+    if (!items.length) {
+      list.innerHTML = `<p class="meta">No live ${currentSide.toUpperCase()} offers yet. Login and click <b>+ Post Ad</b> to create one.</p>`;
+      return;
+    }
+
+    list.innerHTML = items.map((ad) => `
       <div class="ad-card">
         <div>
           <div class="seller">${ad.trader}</div>
-          <div class="meta">${ad.trades} · Available: ${ad.available}</div>
+          <div class="meta">Available: ${ad.available} USDT</div>
           <div class="meta">Limit: ${ad.limit}</div>
-          <div>${ad.methods.map(m => `<span class="tag">${m}</span>`).join("")}</div>
+          <div><span class="tag">UPI</span><span class="tag">IMPS</span></div>
         </div>
         <div style="text-align:right">
-          <div class="price">₹${ad.price.toFixed(2)}</div>
+          <div class="price">₹${Number(ad.price).toFixed(2)}</div>
           <button class="btn ${currentSide === 'sell' ? 'btn-sell' : ''}" style="margin-top:8px"
-            onclick="startOrder(${ad.id})">
+            onclick="startOrder('${ad.id}')">
             ${currentSide === 'buy' ? 'Buy USDT' : 'Sell USDT'}
           </button>
         </div>
       </div>
     `).join("");
-  }
+  };
 
-  function switchSide(side) {
+  window.switchSide = (side) => {
     currentSide = side;
     document.getElementById("buyTab").className = "tab" + (side === "buy" ? " active-buy" : "");
     document.getElementById("sellTab").className = "tab" + (side === "sell" ? " active-sell" : "");
     renderAds();
-  }
+  };
 
-  function openModal(id) { document.getElementById(id).style.display = "flex"; }
-  function closeModal(id) {
+  window.openModal = (id) => { document.getElementById(id).style.display = "flex"; };
+  window.closeModal = (id) => {
     document.getElementById(id).style.display = "none";
     if (id === "orderModal" && timerId) clearInterval(timerId);
-  }
+  };
 
-  function loginDemo() {
-    const email = document.getElementById("emailInput").value.trim();
-    if (!email) return alert("Enter an email.");
-    document.getElementById("userLabel").textContent = email;
-    document.getElementById("authBtn").textContent = "Account";
-    closeModal("authModal");
-  }
-
-  function startOrder(adId) {
-    const ad = ads[currentSide].find(x => x.id === adId);
-    activeOrder = ad;
-    document.getElementById("orderSummary").textContent =
-      `${currentSide.toUpperCase()} USDT with ${ad.trader} at ₹${ad.price.toFixed(2)}`;
-    document.getElementById("sellerUpi").textContent = ad.upi;
-    document.getElementById("utrInput").value = "";
-    document.getElementById("orderStatus").textContent = "";
-    openModal("orderModal");
-
-    let seconds = 15 * 60;
-    if (timerId) clearInterval(timerId);
-    timerId = setInterval(() => {
-      seconds--;
-      const m = String(Math.floor(seconds / 60)).padStart(2, "0");
-      const s = String(seconds % 60).padStart(2, "0");
-      document.getElementById("timerDisplay").textContent = `${m}:${s}`;
-      if (seconds <= 0) {
-        clearInterval(timerId);
-        document.getElementById("orderStatus").textContent = "Order expired.";
-      }
-    }, 1000);
-  }
-
-  function submitUtr() {
-    const utr = document.getElementById("utrInput").value.trim();
-    if (!/^\d{12}$/.test(utr)) {
-      return alert("Please enter a valid 12-digit UTR number.");
+  window.handleAuthClick = async () => {
+    if (currentUser) {
+      await signOut(auth);
+    } else {
+      document.getElementById("authMsg").textContent = "";
+      openModal("authModal");
     }
-    document.getElementById("orderStatus").textContent =
-      `UTR ${utr} submitted! Waiting for ${activeOrder.trader} to verify and release USDT.`;
-  }
+  };
 
-  renderAds();
+  window.signInUser = async () => {
+    try {
+      await signInWithEmailAndPassword(auth, emailInput.value.trim(), passInput.value);
+      closeModal("authModal");
+    } catch (e) { document.getElementById("authMsg").textContent = e.message; }
+  };
+
+  window.signUpUser = async () => {
+    try {
+      await createUserWithEmailAndPassword(auth, emailInput.value.trim(), passInput.value);
+      closeModal("authModal");
+    } catch (e) { document.getElementById("authMsg").textContent = e.message; }
+  };
+
+  window.publishAd = async () => {
+    if (!currentUser) return openModal("authModal");
+    const price = parseFloat(adPrice.value);
+    const available = parseFloat(adAvail.value);
+    const upi = adUpi.value.trim();
+    if (!price || !available || !upi) {
+      return document.getElementById("adMsg").textContent = "Fill price, available USDT, and UPI ID.";
+    }
+    const newRef = push(ref(db, "tradex/ads"));
+    await set(newRef, {
+      side: adSide.value,
+      price,
+      available,
+      limit: adLimit.value.trim() || "₹1,000 – ₹50,000",
+      upi,
+      trader: currentUser.email.split("@")[0],
+      ownerUid: currentUser.uid,
+      active: true,
+      createdAt: Date.now()
+    });
+    adPrice.value = adAvail.value = adLimit.value = adUpi.value = "";
+    closeModal("adModal");
+  };
+
+  window.startOrder = async (adId) => {
+    if (!currentUser) return openModal("authModal");
+    const ad = allAds[adId];
+    if (!ad) return;
+
+    const amountInr = prompt(`Enter INR amount to ${currentSide.toUpperCase()} with ${ad.trader}:`, "1000");
+    if (!amountInr || isNaN(amountInr)) return;
+
+    try {
+      const res = await fetch(`${API_BASE}/api/orders`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          adId, trader: ad.trader, side: currentSide, price: ad.price,
+          amountInr: Number(amountInr), buyerEmail: currentUser.email, upi: ad.upi
+        })
+      });
+      const order = await res.json();
+      if (!res.ok) throw new Error(order.error || "Failed to create order");
+
+      activeOrderId = order.id;
+      document.getElementById("orderSummary").textContent =
+        `Order ${order.id} · Pay ₹${amountInr} at ₹${Number(ad.price).toFixed(2)}/USDT`;
+      document.getElementById("sellerUpi").textContent = ad.upi;
+      document.getElementById("utrInput").value = "";
+      document.getElementById("orderStatus").textContent = "";
+      openModal("orderModal");
+
+      let seconds = 15 * 60;
+      if (timerId) clearInterval(timerId);
+      timerId = setInterval(() => {
+        seconds--;
+        const m = String(Math.floor(seconds / 60)).padStart(2, "0");
+        const s = String(seconds % 60).padStart(2, "0");
+        document.getElementById("timerDisplay").textContent = `${m}:${s}`;
+        if (seconds <= 0) {
+          clearInterval(timerId);
+          document.getElementById("orderStatus").textContent = "Order expired.";
+        }
+      }, 1000);
+    } catch (err) {
+      alert("Error creating order: " + err.message);
+    }
+  };
+
+  window.submitUtr = async () => {
+    const utr = document.getElementById("utrInput").value.trim();
+    if (!/^\d{12}$/.test(utr)) return alert("Enter a valid 12-digit UTR number.");
+    try {
+      const res = await fetch(`${API_BASE}/api/orders/${activeOrderId}/utr`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ utr })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to submit UTR");
+      document.getElementById("orderStatus").textContent =
+        `UTR ${utr} saved! Status: ${data.status}. Waiting for verification.`;
+    } catch (err) {
+      alert("Error submitting UTR: " + err.message);
+    }
+  };
 </script>
 </body>
 </html>
